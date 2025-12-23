@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ash 像素跑酷 - 终极版</title>
+    <style>
+        /* 全平台适配样式 */
+        body { 
+            margin: 0; padding: 0; display: flex; justify-content: center; 
+            align-items: center; height: 100vh; background: #202124; 
+            font-family: 'Courier New', Courier, monospace; overflow: hidden;
+            touch-action: none; /* 禁用移动端默认手势 */
+        }
+        canvas { 
+            background: #f7f7f7; 
+            border-radius: 8px; 
+            max-width: 95%; 
+            height: auto; 
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        .ui-hint { 
+            position: absolute; bottom: 20px; color: #9aa0a6; 
+            font-size: 14px; text-align: center; pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+<canvas id="gameCanvas" width="800" height="250"></canvas>
+<div class="ui-hint">点击屏幕、按空格或上方向键跳跃|祝您游玩愉快！o(*￣▽￣*)ブ</div>
+
+<script>
+/**
+ * 编码助手职责说明：
+ * 1. 代码创建：实现完整的 Canvas 游戏引擎逻辑。
+ * 2. 技能培训：通过 drawImage 处理精灵图动画，使用 AABB 算法处理碰撞。
+ * 3. 详尽文档：见代码内核心逻辑注释。
+ */
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+// --- 游戏配置参数 ---
+const SPRITE_W = 48;       // 单帧宽度
+const SPRITE_H = 48;       // 单帧高度
+const GROUND_Y = 175;      // 角色脚下的基准线
+
+let score = 0;
+let gameSpeed = 6;         // 初始速度
+let acceleration = 0.001;  // 每帧增加的速度
+let isGameOver = false;
+let frameCount = 0;
+
+// --- 加载 Ash 素材 ---
+const ashImg = new Image();
+ashImg.src = 'ash-四面图.png'; 
+
+// --- 角色对象定义 ---
+const ash = {
+    x: 80, 
+    y: GROUND_Y, 
+    width: 40,             // 稍微缩小碰撞体积
+    height: 44,
+    frameX: 0,             // 精灵图当前列
+    frameY: 2,             // 对应“向右看”的第三行
+    speedY: 0,
+    jumping: false,
+    gravity: 0.8
+};
+
+let obstacles = [];
+let clouds = [];
+
+// --- 障碍物绘制：根据不同类型生成不同像素形状 ---
+function drawCactus(obs) {
+    ctx.fillStyle = "#535353";
+    const {x, y, w, h} = obs;
+    
+    if (obs.type === 'thin') {
+        // 高瘦刺头
+        ctx.fillRect(x + w*0.3, y, w*0.4, h);
+        ctx.fillRect(x + w*0.1, y + h*0.2, w*0.8, 4);
+    } else if (obs.type === 'double') {
+        // 双生仙人掌
+        ctx.fillRect(x, y + h*0.3, w*0.3, h*0.7);
+        ctx.fillRect(x + w*0.6, y, w*0.3, h);
+    } else {
+        // 经典像素仙人掌
+        ctx.fillRect(x + w*0.35, y, w * 0.3, h);
+        ctx.fillRect(x, y + h * 0.4, w, 5);
+    }
+}
+
+// --- 游戏逻辑更新 ---
+function update() {
+    if (isGameOver) return;
+
+    // 1. 速度管理：跑得越久越快
+    gameSpeed += acceleration;
+
+    // 2. 角色跳跃与物理
+    ash.y += ash.speedY;
+    if (ash.y < GROUND_Y) {
+        ash.speedY += ash.gravity;
+    } else {
+        ash.y = GROUND_Y;
+        ash.speedY = 0;
+        ash.jumping = false;
+    }
+
+    // 3. 精灵动画：根据游戏速度自动调整踏步频率
+    let animSpeed = Math.max(3, 10 - Math.floor(gameSpeed/2));
+    if (!ash.jumping && frameCount % animSpeed === 0) {
+        ash.frameX = (ash.frameX + 1) % 3;
+    }
+
+    // 4. 随机障碍物生成
+    if (frameCount % Math.max(40, Math.floor(110 - gameSpeed)) === 0) {
+        const types = ['classic', 'thin', 'double'];
+        const type = types[Math.floor(Math.random() * types.length)];
+        let w = 25, h = 40;
+        if(type === 'double') w = 45;
+        if(type === 'thin') { h = 50; w = 20; }
+        
+        obstacles.push({
+            x: canvas.width,
+            y: GROUND_Y + (SPRITE_H - h),
+            w: w, h: h, type: type
+        });
+    }
+
+    // 5. 碰撞检测与移动
+    obstacles.forEach((obs, i) => {
+        obs.x -= gameSpeed;
+        
+        // AABB 碰撞算法
+        if (ash.x + 12 < obs.x + obs.w && ash.x + ash.width - 12 > obs.x &&
+            ash.y + 10 < obs.y + obs.h && ash.y + ash.height > obs.y) {
+            isGameOver = true;
+        }
+
+        if (obs.x + obs.w < 0) {
+            obstacles.splice(i, 1);
+            score++;
+        }
+    });
+
+    // 6. 背景装饰（云朵）
+    if (frameCount % 180 === 0) {
+        clouds.push({ x: canvas.width, y: 30 + Math.random() * 60, w: 40 });
+    }
+    clouds.forEach((c, i) => {
+        c.x -= gameSpeed * 0.3;
+        if (c.x + c.w < 0) clouds.splice(i, 1);
+    });
+}
+
+// --- 画面渲染 ---
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // 地平线
+    ctx.strokeStyle = "#d3d3d3";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND_Y + SPRITE_H);
+    ctx.lineTo(canvas.width, GROUND_Y + SPRITE_H);
+    ctx.stroke();
+
+    // 绘制云朵
+    ctx.fillStyle = "#e8e8e8";
+    clouds.forEach(c => ctx.fillRect(c.x, c.y, c.w, 12));
+
+    // 绘制 Ash：根据精灵图坐标裁剪显示
+    ctx.drawImage(
+        ashImg,
+        ash.frameX * SPRITE_W, ash.frameY * SPRITE_H, SPRITE_W, SPRITE_H,
+        ash.x, ash.y, SPRITE_W, SPRITE_H
+    );
+
+    // 绘制障碍物
+    obstacles.forEach(obs => drawCactus(obs));
+
+    // 计分板
+    ctx.fillStyle = "#535353";
+    ctx.font = "bold 20px 'Courier New'";
+    ctx.fillText(score.toString().padStart(5, '0'), canvas.width - 100, 40);
+
+    // 游戏结束状态
+    if (isGameOver) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#535353";
+        ctx.textAlign = "center";
+        ctx.font = "24px 'Courier New'";
+        ctx.fillText("G A M E  O V E R", canvas.width / 2, canvas.height / 2);
+        ctx.font = "14px 'Courier New'";
+        ctx.fillText("点击或按空格重新开始", canvas.width / 2, canvas.height / 2 + 40);
+        ctx.textAlign = "left";
+    }
+}
+
+// --- 重启与输入控制 ---
+function handleAction(e) {
+    if (isGameOver) {
+        // 重置游戏变量
+        score = 0;
+        gameSpeed = 6;
+        isGameOver = false;
+        obstacles = [];
+        clouds = [];
+        ash.y = GROUND_Y;
+        ash.speedY = 0;
+        frameCount = 0;
+        loop(); 
+    } else if (!ash.jumping) {
+        ash.speedY = -15; // 跳跃力度
+        ash.jumping = true;
+    }
+    
+    // 防止手机浏览器默认手势
+    if (e && e.cancelable) e.preventDefault();
+}
+
+// 绑定键盘、触屏与鼠标点击
+window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' || e.code === 'ArrowUp') handleAction(e);
+});
+window.addEventListener('touchstart', handleAction, { passive: false });
+window.addEventListener('mousedown', (e) => {
+    if (e.button === 0) handleAction(e);
+});
+
+// --- 游戏循环 ---
+function loop() {
+    frameCount++;
+    update();
+    draw();
+    if (!isGameOver) requestAnimationFrame(loop);
+}
+
+// 图片预加载完成后启动游戏
+ashImg.onload = loop;
+</script>
+</body>
+</html>
